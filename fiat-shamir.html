@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fiat-Shamir identification</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: header and setup bar, then three columns (honest round | Mallory and repeats | faked transcript, square roots).
+   The page keeps one height for every state, so a Notion embed never needs an inner scrollbar. */
+:root{
+  --bg:#ffffff; --surface:#ffffff; --ink:#1f2633; --muted:#5f6878; --line:#e3e2de; --faint:#f4f4f2;
+  --alice:#2a66cf; --bob:#6a4fc4; --mallory:#bf3f45; --trent:#c9701c; --ok:#1d7a3e; --bad:#bf3f45;
+  --font-body:"Schibsted Grotesk","Helvetica Neue",Arial,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,"SFMono-Regular",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#191919; --surface:#202020; --ink:#e9e9e7; --muted:#a3a3a0; --line:#343434; --faint:#2a2a2a;
+  --alice:#6e9df0; --bob:#a58cf2; --mallory:#f07a80; --trent:#e8954a; --ok:#5cc983; --bad:#f07a80; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#191919; --surface:#202020; --ink:#e9e9e7; --muted:#a3a3a0; --line:#343434; --faint:#2a2a2a;
+  --alice:#6e9df0; --bob:#a58cf2; --mallory:#f07a80; --trent:#e8954a; --ok:#5cc983; --bad:#f07a80; color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;overflow-x:hidden}
+html.embedded,html.embedded body{overflow:hidden}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font-family:var(--font-body);font-size:15px;line-height:1.5}
+.wrap{width:100%;padding:clamp(10px,1.4vw,18px);display:grid;gap:12px;align-content:start}
+
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 22px}
+header h1{font-size:1.4rem;font-weight:700;letter-spacing:-.01em;margin:0}
+header p{margin:0;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:.85rem;color:var(--muted);margin-left:auto}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block;background:currentColor}
+.c-alice{color:var(--alice)}.c-bob{color:var(--bob)}.c-mallory{color:var(--mallory)}.c-trent{color:var(--trent)}
+
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.bar .grp{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.bar .keys{display:flex;gap:8px 18px;flex-wrap:wrap;margin-left:auto;font-family:var(--font-mono);font-size:.88rem}
+label.f{display:inline-flex;align-items:center;gap:6px;font-size:.85rem;color:var(--muted)}
+input[type=number]{font-family:var(--font-mono);font-size:.9rem;color:var(--ink);background:var(--faint);border:1px solid var(--line);border-radius:8px;padding:5px 8px;width:86px}
+input[type=range]{accent-color:var(--alice)}
+button,select{font:inherit;font-size:.88rem;color:var(--ink);background:var(--faint);border:1px solid var(--line);border-radius:8px;padding:5px 10px;cursor:pointer}
+button:hover,select:hover{border-color:var(--muted)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--alice);outline-offset:2px}
+button.on{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.seg{display:inline-flex;gap:0}
+.seg button{border-radius:0}
+.seg button:first-child{border-radius:8px 0 0 8px}
+.seg button:last-child{border-radius:0 8px 8px 0;border-left:0}
+.err{color:var(--bad);font-size:.85rem;min-height:1.2em;flex-basis:100%}
+.err:empty{display:none}
+
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+@media (max-width:1180px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}}
+.col{display:grid;gap:12px;align-content:start}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:grid;gap:8px;align-content:start}
+.card h2{font-size:1rem;font-weight:600;margin:0;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.card h2 small{font-weight:400;font-size:.82rem;color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.lbl{font-size:.82rem;color:var(--muted)}
+.m{font-family:var(--font-mono);font-size:.84rem;line-height:1.7;overflow-wrap:anywhere}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.mut{color:var(--muted)}
+.box{background:var(--faint);border-radius:8px;padding:8px 10px}
+.note{font-size:.8rem;color:var(--muted)}
+
+/* message flow Alice <-> Bob */
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 54px minmax(0,1fr);gap:6px;align-items:stretch}
+.flow .who{font-size:.8rem;font-weight:600;text-align:center}
+.flow .a,.flow .b{font-family:var(--font-mono);font-size:.8rem;line-height:1.5;padding:6px 8px;border-radius:8px;background:var(--faint);border:1px solid transparent;min-height:46px;display:flex;align-items:center;overflow-wrap:anywhere;transition:opacity .25s,border-color .25s}
+.flow .ar{font-family:var(--font-mono);font-size:.8rem;display:flex;align-items:center;justify-content:center;color:var(--muted);transition:opacity .25s}
+.flow .now{border-color:var(--alice)}
+.flow .dim{opacity:.22}
+.flow .a.empty{background:none;border-color:transparent}
+.track{display:flex;gap:3px;flex:1;min-width:80px}
+.track i{flex:1;height:8px;border-radius:2px;background:var(--line);cursor:pointer}
+.track i.done{background:color-mix(in srgb,var(--ink) 45%,var(--line))}
+.track i.now{background:var(--alice)}
+.narr{min-height:3.1em;font-size:.88rem}
+
+.chips{display:flex;flex-wrap:wrap;gap:4px;min-height:52px;max-height:52px;overflow:hidden;align-content:flex-start}
+.chips span{font-family:var(--font-mono);font-size:.72rem;width:34px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--line);color:var(--muted)}
+.chips span.y{border-color:var(--ok);color:var(--ok)}
+.chips span.n{border-color:var(--bad);color:var(--bad)}
+.src{font-size:.76rem;color:var(--muted)}
+.src a{color:inherit}
+.hint{position:fixed;left:0;right:0;bottom:0;padding:6px 12px;font-size:.8rem;text-align:center;background:var(--ink);color:var(--surface);z-index:5}
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+
+<header>
+  <h1>Fiat-Shamir identification</h1>
+  <p>Alice proves that she knows a square root s of her public key v mod n, without revealing s.</p>
+  <div class="legend">
+    <span class="c-alice"><i class="dot"></i>Alice, prover</span>
+    <span class="c-bob"><i class="dot"></i>Bob, verifier</span>
+    <span class="c-mallory"><i class="dot"></i>Mallory, cheater</span>
+    <span class="c-trent"><i class="dot"></i>Trent, trusted setup</span>
+  </div>
+</header>
+
+<div class="bar">
+  <div class="grp">
+    <select id="preset" aria-label="Example values">
+      <option value="rnd">Random small numbers</option>
+      <option value="tud">TU Dublin example (n = 3737)</option>
+      <option value="own">Your own values</option>
+    </select>
+    <button id="reroll" title="New random values">New random</button>
+  </div>
+  <div class="grp">
+    <label class="f"><span class="c-trent">p</span><input type="number" id="p" min="2"></label>
+    <label class="f"><span class="c-trent">q</span><input type="number" id="q" min="2"></label>
+    <label class="f"><span class="c-alice">s</span><input type="number" id="s" min="1"></label>
+  </div>
+  <div class="keys">
+    <span><span class="mut">public:</span> <span id="kPub"></span></span>
+    <span><span class="mut">secret:</span> <span id="kSec"></span></span>
+  </div>
+  <div class="err" id="setupErr"></div>
+</div>
+
+<div class="grid">
+  <!-- column 1: honest round -->
+  <div class="col">
+    <section class="card" id="card1">
+      <h2>1 · One honest round <small>Alice knows s</small></h2>
+      <div class="row">
+        <label class="f">r <input type="number" id="r" min="1"></label>
+        <button id="newR">New r</button>
+        <span class="lbl">Bob's challenge</span>
+        <span class="seg"><button id="c0">c = 0</button><button id="c1" class="on">c = 1</button></span>
+      </div>
+      <div class="row">
+        <button id="back" aria-label="Previous step">◀</button>
+        <button id="play">▶ Play</button>
+        <button id="next" aria-label="Next step">▶</button>
+        <div class="track" id="track"></div>
+      </div>
+      <div class="flow" id="flow">
+        <div class="who c-alice">Alice</div><div></div><div class="who c-bob">Bob</div>
+        <div class="a" id="h1a"></div><div class="ar" id="h1r">w →</div><div class="b" id="h1b"></div>
+        <div class="a" id="h2a"></div><div class="ar" id="h2r">← c</div><div class="b" id="h2b"></div>
+        <div class="a" id="h3a"></div><div class="ar" id="h3r">z →</div><div class="b" id="h3b"></div>
+        <div class="a empty" id="h4a"></div><div class="ar" id="h4r"></div><div class="b" id="h4b"></div>
+      </div>
+      <div class="narr" id="narr"></div>
+      <div class="box m">Why it works: z² = (r·s^c)² = r²·(s²)^c = w·v^c (mod n)</div>
+      <div class="note" id="hnote" style="min-height:2.4em"></div>
+    </section>
+  </div>
+
+  <!-- column 2: Mallory -->
+  <div class="col">
+    <section class="card">
+      <h2>2 · Mallory cheats <small>no s, she guesses c before sending w</small></h2>
+      <div class="row">
+        <span class="lbl c-mallory">Mallory guesses</span>
+        <span class="seg"><button id="g0">c = 0</button><button id="g1" class="on">c = 1</button></span>
+        <span class="lbl c-bob">Bob sends</span>
+        <span class="seg"><button id="b0">c = 0</button><button id="b1" class="on">c = 1</button></span>
+      </div>
+      <div class="m" id="cheat" style="min-height:8.6em"></div>
+      <div class="note">Guess 0: send w = r², answer z = r. Guess 1: send w* = r²·v⁻¹, answer z = r. Right guess passes, wrong guess would need s.</div>
+    </section>
+    <section class="card">
+      <h2>3 · Repeat n rounds <small>Bob picks c at random each time</small></h2>
+      <div class="row">
+        <span class="lbl">n</span>
+        <input type="range" id="n" min="1" max="20" step="1" value="8" style="flex:1" aria-label="Number of rounds">
+        <span id="nout" class="m" style="min-width:2ch">8</span>
+      </div>
+      <div class="row">
+        <button id="runM">Run Mallory once</button>
+        <button id="sim">Run 1000 Mallorys</button>
+      </div>
+      <div class="chips" id="chips" aria-label="Mallory's rounds"></div>
+      <div class="m" id="simout" style="min-height:3.4em"></div>
+    </section>
+  </div>
+
+  <!-- column 3: fake transcript, square roots -->
+  <div class="col">
+    <section class="card">
+      <h2>4 · Bob fakes a transcript <small>alone, Alice never takes part</small></h2>
+      <div class="row">
+        <span class="lbl">c</span>
+        <span class="seg"><button id="f0">c = 0</button><button id="f1" class="on">c = 1</button></span>
+        <label class="f">z <input type="number" id="fz" min="1"></label>
+      </div>
+      <div class="m" id="fake" style="min-height:5.1em"></div>
+    </section>
+    <section class="card">
+      <h2>5 · Why square roots mod n are hard <small>two different roots factor n</small></h2>
+      <div class="row">
+        <label class="f">a <input type="number" id="sa" value="71"></label>
+        <label class="f">n <input type="number" id="sn" value="77"></label>
+        <button id="useV">Use a = v and Trent's n</button>
+      </div>
+      <div class="m" id="sqrt" style="min-height:5.1em"></div>
+    </section>
+  </div>
+</div>
+
+<div class="src">Fixed example: <a href="https://arrow.tudublin.ie/cgi/viewcontent.cgi?article=1031&context=itbj" target="_blank" rel="noopener">Identification Protocols in Cryptography, ITB Journal (TU Dublin)</a>, sections 6.8 and 7.3. Names as in the Yale CPSC 367 notes. Formulas checked against lecture 10, slides 42 and 52.</div>
+</div>
+
+<script>
+const B=BigInt,$=i=>document.getElementById(i);
+const md=(a,n)=>((a%n)+n)%n;
+const pw=(b,e,n)=>{b=md(b,n);let r=1n;while(e>0n){if(e&1n)r=r*b%n;b=b*b%n;e>>=1n}return r};
+const gcd=(a,b)=>{a=a<0n?-a:a;b=b<0n?-b:b;while(b){[a,b]=[b,a%b]}return a};
+const inv=(a,n)=>{let o=md(a,n),r=n,x0=1n,x1=0n;while(r){const q=o/r;[o,r]=[r,o-q*r];[x0,x1]=[x1,x0-q*x1]}return o===1n?md(x0,n):null};
+const prime=x=>{if(!Number.isInteger(x)||x<2)return false;for(let i=2;i*i<=x;i++)if(x%i===0)return false;return true};
+const red=(v,n)=>v<n?`${v}`:`${v} ≡ ${v%n}`;
+const rint=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+const PR=[11,13,17,19,23,29,31,37,41,43,47,53];
+let S={},c=1n,g=1n,bc=1n,fc=1n,step=4,timer=null;
+
+function seg(a,b,v){$(a).classList.toggle('on',!v);$(b).classList.toggle('on',!!v)}
+function randCoprime(N){let x;do{x=rint(2,N-2)}while(gcd(B(x),B(N))!==1n);return x}
+function randomValues(){
+  const p=PR[rint(0,PR.length-1)];let q;do{q=PR[rint(0,PR.length-1)]}while(q===p);
+  const N=p*q;$('p').value=p;$('q').value=q;$('s').value=randCoprime(N);$('r').value=randCoprime(N);$('fz').value=randCoprime(N);
+}
+function dublinValues(){$('p').value=37;$('q').value=101;$('s').value=113;$('r').value=3284;$('fz').value=1129;c=1n;seg('c0','c1',1)}
+
+function setup(){
+  const p=+$('p').value,q=+$('q').value,s=+$('s').value,e=[];
+  if(!prime(p))e.push(`p = ${p} is not prime.`);
+  if(!prime(q))e.push(`q = ${q} is not prime.`);
+  if(p===q)e.push('p and q must differ.');
+  const N=B(p||0)*B(q||0),sb=B(Number.isInteger(s)?s:0);
+  if(N>1n){if(sb<1n||sb>=N)e.push('s must be between 1 and n − 1.');else if(gcd(sb,N)!==1n)e.push('gcd(s, n) ≠ 1, pick another s.')}
+  $('setupErr').textContent=e.join(' ');
+  if(N<4n){return}
+  const v=pw(sb,2n,N);S={N,s:sb,v,vi:inv(v,N),p,q};
+  $('kPub').innerHTML=`n = ${p}·${q} = ${N}, v = s² mod n = ${red(sb*sb,N)}`;
+  $('kSec').innerHTML=`<span class="c-alice">s = ${sb}</span> <span class="mut">(Alice)</span>, <span class="c-trent">p, q</span> <span class="mut">(Trent)</span>`;
+  renderAll();
+  if(window.__stabilize)window.__stabilize();
+}
+function renderAll(){honest();cheat();fake();simText(false);runMallory();}
+
+const NARR=[
+ 'Trent has published n, Alice has published v = s² mod n. Press Next or Play to run one round.',
+ 'Alice picks a fresh random r and sends the commitment w = r² mod n. It looks random to Bob.',
+ 'Bob answers with a random challenge bit c. Alice cannot know it in advance.',
+ 'Alice answers z = r·s^c mod n. For c = 0 that is just r, for c = 1 it needs her secret s.',
+ 'Bob checks z² ≡ w·v^c (mod n) using only public values.'];
+function honest(){
+  if(!S.N)return;const{N,s,v}=S;const r=B(Math.max(1,Math.floor(+$('r').value||1)));
+  const w=pw(r,2n,N),z=md(r*pw(s,c,N),N),L=pw(z,2n,N),R=md(w*pw(v,c,N),N),ok=L===R;
+  const cells=[
+   [`r = ${r}<br>w = r² mod n = ${w}`,`receives w = ${w}`],
+   [`receives c = ${c}`,`picks c = ${c}`],
+   [`z = r·s^c mod n = ${c?red(r*s,N):r}`,`receives z = ${z}`],
+   ['',`<span>z² mod n = ${L}<br>w·v^c mod n = ${R}<br><span class="${ok?'ok':'bad'}">${ok?'✓ accept':'✗ reject'}</span></span>`]];
+  cells.forEach((x,i)=>{const k=i+1;$(`h${k}a`).innerHTML=x[0];$(`h${k}b`).innerHTML=x[1];
+    ['a','r','b'].forEach(t=>{const el=$(`h${k}${t}`);el.classList.toggle('dim',i>=step);el.classList.toggle('now',i===step-1&&t!=='r')})});
+  $('narr').textContent=NARR[step];
+  $('track').innerHTML=[0,1,2,3,4].map(i=>`<i class="${i<step?'done':i===step?'now':''}" data-i="${i}" title="Step ${i}"></i>`).join('');
+  let note='';
+  if(c===0n)note='With c = 0 Alice only shows r, so this round says nothing about s. Bob needs both kinds of challenge.';
+  if($('preset').value==='tud'&&N===3737n&&s===113n&&r===3284n&&c===1n)note='Source values: x = 3411, e = 1, y = 1129 (their x, e, y are w, c, z here). The source prints 3243 for the check, but both sides are 324.';
+  $('hnote').textContent=note;
+}
+function cheat(){
+  if(!S.N)return;const{N,v,vi}=S;
+  if(vi===null){$('cheat').innerHTML='<span class="bad">v has no inverse mod n, pick another s.</span>';return}
+  const r=B(Math.max(1,Math.floor(+$('r').value||1))),w=md(r*r*pw(vi,g,N),N),z=r,L=pw(z,2n,N),R=md(w*pw(v,bc,N),N),ok=L===R;
+  $('cheat').innerHTML=`v⁻¹ mod n = ${vi} <span class="mut">(check ${v}·${vi} ≡ ${md(v*vi,N)})</span><br>`+
+   `<span class="c-mallory">Mallory:</span> w* = r²·v^(−${g}) mod n = ${w}, same r = ${r}<br>`+
+   `<span class="c-bob">Bob:</span> c = ${bc}, <span class="c-mallory">Mallory:</span> z = r = ${z}<br>`+
+   `<span class="c-bob">Bob:</span> z² mod n = ${L}, w*·v^c mod n = ${R}<br>`+
+   `<span class="${ok?'ok':'bad'}">${ok?'✓ Bob is fooled, the guess was right':'✗ caught, a correct z would need s'}</span>`;
+}
+function fake(){
+  if(!S.N)return;const{N,v,vi}=S;if(vi===null){$('fake').innerHTML='';return}
+  const z=B(Math.max(1,Math.floor(+$('fz').value||1))),w=md(z*z*pw(vi,fc,N),N),ok=pw(z,2n,N)===md(w*pw(v,fc,N),N);
+  $('fake').innerHTML=`<span class="c-bob">Bob</span> picks c = ${fc}, z = ${z}, sets w = z²·v^(−c) mod n = ${w}<br>`+
+   `transcript (w, c, z) = (${w}, ${fc}, ${z})<br>`+
+   `<span class="${ok?'ok':'bad'}">${ok?'✓ passes z² ≡ w·v^c':'✗'}</span> <span class="mut">but no s was used, so it proves nothing to anyone else</span>`;
+}
+function simText(run){
+  const n=+$('n').value;$('nout').textContent=n;const th=Math.pow(.5,n);
+  let t=`theory: Mallory passes all ${n} rounds with (½)^${n} = ${th<.001?th.toExponential(2):th.toFixed(4)}`;
+  if(run){let k=0;for(let i=0;i<1000;i++){let ok=true;for(let j=0;j<n;j++)if(Math.random()<.5){ok=false;break}if(ok)k++}
+    t+=`<br>simulated: ${k} of 1000 Mallorys passed (${(k/10).toFixed(1)} %)`}
+  else t+='<br><span class="mut">simulated: press Run 1000 Mallorys</span>';
+  $('simout').innerHTML=t;
+}
+function runMallory(){
+  if(!S.N||S.vi===null)return;const{N,v,vi}=S,n=+$('n').value;let h='',alive=true;
+  for(let i=1;i<=n;i++){
+    if(!alive){h+=`<span title="round ${i} not reached">${i}</span>`;continue}
+    const r=B(rint(1,Number(N)-1)),gg=Math.random()<.5?0n:1n,cc=Math.random()<.5?0n:1n,w=md(r*r*pw(vi,gg,N),N),ok=pw(r,2n,N)===md(w*pw(v,cc,N),N);
+    h+=`<span class="${ok?'y':'n'}" title="round ${i}: guess ${gg}, Bob c = ${cc}, w* = ${w}, z = ${r}">${ok?'✓':'✗'}${i}</span>`;
+    if(!ok)alive=false;
+  }
+  $('chips').innerHTML=h;
+}
+function sq(){
+  const a=Math.floor(+$('sa').value),n=Math.floor(+$('sn').value);
+  if(!(n>2&&n<=50000)){$('sqrt').innerHTML='<span class="bad">Use 2 < n ≤ 50000 here.</span>';return}
+  const A=((a%n)+n)%n,R=[];for(let x=0;x<n;x++)if((x*x)%n===A)R.push(x);
+  if(!R.length){$('sqrt').innerHTML=`no x with x² ≡ ${a} (mod ${n})`;return}
+  let t=`x² ≡ ${a} (mod ${n}) has the roots ${R.join(', ')}`;
+  const x1=R[0],x2=R.find(x=>x!==x1&&x!==n-x1);
+  if(x2!==undefined){const f=Number(gcd(B(x1-x2),B(n)));t+=`<br>${x1} and ${x2} are not ± each other: gcd(${x1} − ${x2}, ${n}) = ${f}, so ${n} = ${f}·${n/f}`;
+    t+=`<br><span class="mut">Whoever can take square roots mod n can factor n, and the other way round.</span>`}
+  else t+='<br><span class="mut">no pair of roots that are not ± each other</span>';
+  $('sqrt').innerHTML=t;
+}
+function go(k){step=Math.max(0,Math.min(4,k));honest()}
+
+$('back').onclick=()=>{clearInterval(timer);go(step-1)};
+$('next').onclick=()=>{clearInterval(timer);go(step+1)};
+$('play').onclick=()=>{clearInterval(timer);go(0);timer=setInterval(()=>{if(step>=4){clearInterval(timer);return}go(step+1)},1000)};
+$('track').onclick=e=>{const i=e.target.dataset.i;if(i!==undefined){clearInterval(timer);go(+i)}};
+['p','q','s'].forEach(i=>$(i).addEventListener('input',()=>{$('preset').value='own';setup()}));
+$('r').addEventListener('input',()=>{honest();cheat()});
+$('fz').addEventListener('input',fake);
+$('newR').onclick=()=>{if(S.N){$('r').value=randCoprime(Number(S.N));honest();cheat()}};
+$('n').addEventListener('input',()=>{simText(false);runMallory()});
+$('runM').onclick=runMallory;$('sim').onclick=()=>simText(true);
+$('sa').addEventListener('input',sq);$('sn').addEventListener('input',sq);
+$('useV').onclick=()=>{if(S.N){$('sa').value=S.v;$('sn').value=S.N;sq()}};
+$('c0').onclick=()=>{c=0n;seg('c0','c1',0);honest()};$('c1').onclick=()=>{c=1n;seg('c0','c1',1);honest()};
+$('g0').onclick=()=>{g=0n;seg('g0','g1',0);cheat()};$('g1').onclick=()=>{g=1n;seg('g0','g1',1);cheat()};
+$('b0').onclick=()=>{bc=0n;seg('b0','b1',0);cheat()};$('b1').onclick=()=>{bc=1n;seg('b0','b1',1);cheat()};
+$('f0').onclick=()=>{fc=0n;seg('f0','f1',0);fake()};$('f1').onclick=()=>{fc=1n;seg('f0','f1',1);fake()};
+$('preset').onchange=()=>{const v=$('preset').value;if(v==='rnd')randomValues();if(v==='tud')dublinValues();setup()};
+$('reroll').onclick=()=>{$('preset').value='rnd';randomValues();setup()};
+
+/* One stable height for every state, so a Notion embed never needs an inner scrollbar */
+(function(){
+  if(window.self!==window.top)document.documentElement.classList.add('embedded');
+  const hint=document.createElement('div');hint.className='hint';hint.hidden=true;document.body.appendChild(hint);
+  function checkHint(){
+    const need=Math.ceil($('wrap').getBoundingClientRect().height);
+    hint.hidden=window.innerHeight>=need-2;
+    hint.textContent='Drag the bottom edge of this block down to about '+need+' px to see everything without scrolling.';
+  }
+  const LONG='Source values: x = 3411, e = 1, y = 1129 (their x, e, y are w, c, z here). The source prints 3243 for the check, but both sides are 324.';
+  let lastW=0;
+  function stabilize(){
+    const card=$('card1'),keep=step;card.style.minHeight='0px';let m=0;
+    for(let i=0;i<5;i++){step=i;honest();$('hnote').textContent=LONG;m=Math.max(m,card.offsetHeight)}
+    step=keep;honest();card.style.minHeight=Math.ceil(m)+'px';lastW=window.innerWidth;checkHint();
+  }
+  window.addEventListener('resize',()=>{clearTimeout(window.__rt);window.__rt=setTimeout(()=>{window.innerWidth!==lastW?stabilize():checkHint()},150)});
+  window.__stabilize=stabilize;
+})();
+
+randomValues();setup();sq();go(4);
+window.__stabilize();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(window.__stabilize);
+</script>
+</body>
+</html>
